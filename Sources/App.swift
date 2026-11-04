@@ -25,13 +25,18 @@ struct Device: Identifiable, Hashable {
 }
 
 final class Model: ObservableObject {
-    @Published var settings = Settings.load() { didSet { if settings != oldValue { settings.save(); if running { dirty = true } } } }
+    @Published var settings = Settings.load() { didSet { settingsChanged(from: oldValue) } }
     @Published var devices: [Device] = []
     @Published var searching = false
     @Published var running = false
     @Published var dirty = false
     @Published var status = ""
+    @Published var indexProgress = PhotoIndex.Progress()
+    @Published var facets = PhotoFacets()
 
+    private let index = PhotoIndex.shared
+    private let facetQueue = DispatchQueue(label: "dk.fo-to.tvfotos.facets", qos: .userInitiated)
+    private var facetGeneration = 0
     private var producer: StreamProducer?
     private var server: StreamServer?
     private var controller: DLNAController?
@@ -42,9 +47,57 @@ final class Model: ObservableObject {
 
     init() {
         status = L("status.stopped")
+        index.onChange = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.indexProgress = self.index.progress
+                self.refreshFacets()
+            }
+        }
+        if settings.filter.enabled { readPhotoData() }
         discover()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in self?.discover() }
+    }
+
+    private func settingsChanged(from old: Settings) {
+        guard settings != old else { return }
+        settings.save()
+        // Hiding a tag only tidies the list, so it does not change a running show.
+        var now = settings, before = old
+        now.hiddenTags = []
+        before.hiddenTags = []
+        if running, now != before { dirty = true }
+
+        let filter = settings.filter
+        if !filter.enabled {
+            if old.filter.enabled { index.cancel() }
+        } else if !old.filter.enabled || settings.folders != old.folders || settings.includeSubfolders != old.includeSubfolders {
+            readPhotoData()
+        } else if filter != old.filter {
+            refreshFacets()
+        }
+    }
+
+    /// Looks for new and changed photos, and reads what the filters need from them.
+    func readPhotoData() {
+        indexProgress.running = true
+        index.update(settings)
+        refreshFacets()
+    }
+
+    private func refreshFacets() {
+        guard settings.filter.enabled else { return }
+        facetGeneration += 1
+        let generation = facetGeneration
+        let filter = settings.filter
+        facetQueue.async { [index] in
+            let snap = index.snapshot
+            let facets = PhotoFacets(files: snap.files, entries: snap.entries, filter: filter)
+            DispatchQueue.main.async {
+                if generation == self.facetGeneration { self.facets = facets }
+            }
+        }
     }
 
     var selected: Device? { devices.first { $0.id == settings.deviceID } ?? devices.first }
@@ -112,6 +165,8 @@ final class Model: ObservableObject {
         running = true
         dirty = false
         status = L("status.scanning")
+        // New photos found now join the next start of a filtered show.
+        if settings.filter.enabled && !indexProgress.running { readPhotoData() }
         DispatchQueue.global(qos: .userInitiated).async {
             let library = PhotoLibrary(settings: settings)
             library.scan()
@@ -121,7 +176,7 @@ final class Model: ObservableObject {
                 guard self.running, gen == self.generation else { return }
                 if library.folders.isEmpty {
                     self.running = false
-                    self.status = L("error.nophotos")
+                    self.status = settings.filter.isActive ? L("error.nomatch") : L("error.nophotos")
                     return
                 }
                 switch device.kind {
@@ -326,6 +381,8 @@ struct ContentView: View {
                 Text(L("photos.shown.note")).font(.caption).foregroundStyle(.secondary)
             }
 
+            FilterSection()
+
             Section(L("section.tempo")) {
                 VStack(alignment: .leading) {
                     Text(L("tempo.photo", m.settings.secondsPerPhoto))
@@ -359,6 +416,230 @@ struct ContentView: View {
     }
 }
 
+struct FilterSection: View {
+    @EnvironmentObject var m: Model
+    @State private var choosingTags = false
+
+    private static let days: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private var filter: PhotoFilter { m.settings.filter }
+
+    var body: some View {
+        Section(L("section.filters")) {
+            Toggle(L("filter.enabled"), isOn: $m.settings.filter.enabled)
+            if filter.enabled {
+                progress
+                period
+                years
+                seasons
+                tags
+                Picker(L("filter.rating"), selection: $m.settings.filter.minRating) {
+                    Text(L("filter.rating.any")).tag(0)
+                    ForEach(1...5, id: \.self) { n in
+                        Text(verbatim: String(repeating: "★", count: n) + (n < 5 ? " +" : "")).tag(n)
+                    }
+                }
+                labels
+                summary
+            }
+        }
+        .sheet(isPresented: $choosingTags) { TagPicker().environmentObject(m) }
+    }
+
+    @ViewBuilder private var progress: some View {
+        let p = m.indexProgress
+        if p.running && p.total == 0 {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(L("filter.listing")).font(.callout)
+            }
+        } else if p.running {
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                Text(L("filter.reading", p.done, p.total)).font(.callout)
+                // Only worth explaining when new data is really being read, not on a routine check.
+                if p.reading > 20 { Text(L("filter.reading.note")).font(.caption).foregroundStyle(.secondary) }
+            }
+        } else if p.total == 0 {
+            Text(L("filter.nophotos")).font(.caption).foregroundStyle(.orange)
+        }
+        if p.unreadable > 0 {
+            Text(L("filter.unreadable", p.unreadable)).font(.caption).foregroundStyle(.orange)
+        }
+    }
+
+    @ViewBuilder private var period: some View {
+        Toggle(L("filter.period"), isOn: Binding(
+            get: { filter.from != nil || filter.to != nil },
+            set: { on in
+                let today = Self.days.string(from: Date())
+                m.settings.filter.from = on ? (m.facets.firstDate ?? today) : nil
+                m.settings.filter.to = on ? (m.facets.lastDate ?? today) : nil
+            }))
+        if filter.from != nil || filter.to != nil {
+            HStack {
+                DatePicker(L("filter.from"), selection: day(\.from), displayedComponents: .date)
+                DatePicker(L("filter.to"), selection: day(\.to), displayedComponents: .date)
+            }
+        }
+        if m.facets.withoutDate > 0, filter.from != nil || filter.to != nil || !filter.years.isEmpty || !filter.seasons.isEmpty {
+            Text(L("filter.nodate", m.facets.withoutDate)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func day(_ key: WritableKeyPath<PhotoFilter, String?>) -> Binding<Date> {
+        Binding(get: { Self.days.date(from: filter[keyPath: key] ?? "") ?? Date() },
+                set: { m.settings.filter[keyPath: key] = Self.days.string(from: $0) })
+    }
+
+    private func member<T: Hashable>(_ key: WritableKeyPath<PhotoFilter, Set<T>>, _ value: T) -> Binding<Bool> {
+        Binding(get: { filter[keyPath: key].contains(value) },
+                set: { on in
+                    if on { m.settings.filter[keyPath: key].insert(value) } else { m.settings.filter[keyPath: key].remove(value) }
+                })
+    }
+
+    private func grid<Content: View>(_ title: String, minimum: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), alignment: .leading)], alignment: .leading, content: content)
+        }
+    }
+
+    @ViewBuilder private var years: some View {
+        if !m.facets.years.isEmpty {
+            grid(L("filter.years"), minimum: 104) {
+                ForEach(m.facets.years, id: \.year) { y in
+                    Toggle(isOn: member(\.years, y.year)) { Text(verbatim: "\(y.year) · \(y.count)") }
+                        .toggleStyle(.button)
+                }
+            }
+        }
+    }
+
+    private var seasons: some View {
+        grid(L("filter.seasons"), minimum: 90) {
+            ForEach(Season.allCases, id: \.self) { s in
+                Toggle(L("season.\(s.rawValue)"), isOn: member(\.seasons, s)).toggleStyle(.button)
+            }
+        }
+    }
+
+    @ViewBuilder private var tags: some View {
+        HStack {
+            Text(L("filter.tags"))
+            Spacer()
+            if m.facets.tags.isEmpty && filter.tags.isEmpty {
+                Text(L("filter.tags.empty")).foregroundStyle(.secondary)
+            } else {
+                Text(verbatim: chosenTags).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                Button(L("filter.tags.choose")) { choosingTags = true }
+            }
+        }
+        if filter.tags.count > 1 {
+            Picker(L("filter.tags.mode"), selection: $m.settings.filter.allTags) {
+                Text(L("filter.tags.anyof")).tag(false)
+                Text(L("filter.tags.allof")).tag(true)
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private var chosenTags: String {
+        if filter.tags.isEmpty { return L("filter.tags.nothing") }
+        return filter.tags.map { key in m.facets.tags.first { $0.key == key }?.name ?? key }
+            .sorted(by: naturalLess).joined(separator: ", ")
+    }
+
+    @ViewBuilder private var labels: some View {
+        if !m.facets.labels.isEmpty {
+            grid(L("filter.labels"), minimum: 170) {
+                ForEach(m.facets.labels) { l in
+                    Toggle(isOn: member(\.labels, l.key)) { Text(verbatim: "\(l.name) · \(l.count)") }
+                        .toggleStyle(.button)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var summary: some View {
+        if filter.hasCriteria {
+            Text(L("filter.matching", m.facets.matching, m.facets.indexed)).fontWeight(.semibold)
+        } else {
+            Text(L("filter.nocriteria")).font(.caption).foregroundStyle(.secondary)
+        }
+        HStack {
+            Button(L("filter.clear")) { m.settings.filter = PhotoFilter(enabled: true) }
+                .disabled(!filter.hasCriteria)
+            Button(L("filter.reread")) { m.readPhotoData() }
+                .disabled(m.indexProgress.running)
+        }
+    }
+}
+
+struct TagPicker: View {
+    @EnvironmentObject var m: Model
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var showHidden = false
+
+    private var rows: [PhotoFacets.Item] {
+        m.facets.tags.filter { tag in
+            (showHidden || !m.settings.hiddenTags.contains(tag.key))
+                && (search.isEmpty || tag.name.localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField(L("filter.tags.search"), text: $search).textFieldStyle(.roundedBorder)
+            List(rows) { tag in
+                HStack {
+                    Toggle(isOn: Binding(
+                        get: { m.settings.filter.tags.contains(tag.key) },
+                        set: { on in
+                            if on { m.settings.filter.tags.insert(tag.key) } else { m.settings.filter.tags.remove(tag.key) }
+                        })) {
+                        Text(verbatim: tag.name)
+                    }
+                    Spacer()
+                    Text(verbatim: "\(tag.count)").foregroundStyle(.secondary).monospacedDigit()
+                    hideButton(tag)
+                }
+            }
+            HStack {
+                let hidden = m.facets.tags.filter { m.settings.hiddenTags.contains($0.key) }.count
+                if hidden > 0 { Toggle(L("filter.tags.showhidden", hidden), isOn: $showHidden) }
+                Spacer()
+                Button(L("filter.tags.done")) { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(width: 460, height: 520)
+    }
+
+    private func hideButton(_ tag: PhotoFacets.Item) -> some View {
+        let hidden = m.settings.hiddenTags.contains(tag.key)
+        return Button {
+            if hidden {
+                m.settings.hiddenTags.remove(tag.key)
+            } else {
+                m.settings.hiddenTags.insert(tag.key)
+                m.settings.filter.tags.remove(tag.key)
+            }
+        } label: {
+            Image(systemName: hidden ? "eye" : "eye.slash")
+        }
+        .buttonStyle(.borderless)
+        .help(hidden ? L("filter.tags.unhide") : L("filter.tags.hide"))
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: Model?
 
@@ -375,6 +656,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model?.stop()
+        PhotoIndex.shared.save()
         Thread.sleep(forTimeInterval: 0.5)  // let the Stop command reach the TV
     }
 }

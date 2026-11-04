@@ -3,6 +3,7 @@
 //   cli file OUT.ts SECONDS [fhd]     write the stream to a file
 //   cli play NAME SECONDS [fhd]       stream to the renderer whose name contains NAME
 //   cli hls SECONDS [fhd]             serve live HLS on localhost
+//   cli index                         read the metadata of all chosen folders and report
 import Foundation
 
 setbuf(stdout, nil)
@@ -65,6 +66,15 @@ case "play":
         print("state", c.state(), "read", q.readIndex, "written", q.writeIndex)
     }
 
+case "index":
+    let t0 = Date()
+    let s = Settings.load()
+    PhotoIndex.shared.run(s)
+    let snap = PhotoIndex.shared.snapshot
+    let f = PhotoFacets(files: snap.files, entries: snap.entries, filter: s.filter)
+    print(String(format: "%d photos in %.0f s, %d without a date, %d tags, %d labels", f.indexed, Date().timeIntervalSince(t0),
+                 f.withoutDate, f.tags.count, f.labels.count))
+
 case "hls":
     let s = settings(args.count > 3)
     let lib = PhotoLibrary(settings: s)
@@ -78,5 +88,5 @@ case "hls":
     Thread.sleep(forTimeInterval: Double(args[2])!)
 
 default:
-    print("usage: cli discover | file OUT.ts CHUNKS [fhd] | play NAME SECONDS [fhd]")
+    print("usage: cli discover | file OUT.ts CHUNKS [fhd] | play NAME SECONDS [fhd] | hls SECONDS [fhd] | index")
 }

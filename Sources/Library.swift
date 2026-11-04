@@ -58,6 +58,18 @@ struct Settings: Codable, Equatable {
     var fade = 1.6
     var quality = Quality.uhdHEVC
     var deviceID: String?
+    // Optional in the file so settings saved before filters existed still load.
+    private var photoFilter: PhotoFilter?
+    private var hiddenTagKeys: Set<String>?
+    var filter: PhotoFilter {
+        get { photoFilter ?? PhotoFilter() }
+        set { photoFilter = newValue }
+    }
+    /// Tags left out of the tag list, such as technical ones. They only tidy the list.
+    var hiddenTags: Set<String> {
+        get { hiddenTagKeys ?? [] }
+        set { hiddenTagKeys = newValue }
+    }
 
     static let url = supportDir.appendingPathComponent("settings.json")
 
@@ -108,6 +120,20 @@ final class PhotoLibrary {
 
     /// Scans the chosen folders. Slow on a NAS, so callers run it off the main thread.
     func scan() {
+        var found = Self.list(settings)
+        let filter = settings.filter
+        if filter.isActive {
+            let entries = PhotoIndex.shared.snapshot.entries
+            for (folder, names) in found {
+                let kept = names.filter { entries["\(folder)/\($0)"].map(filter.matches) ?? false }
+                found[folder] = kept.isEmpty ? nil : kept
+            }
+        }
+        folders = found
+    }
+
+    /// The photos of the chosen folders, before any filter.
+    static func list(_ settings: Settings) -> [String: [String]] {
         var found: [String: [String]] = [:]
         for ref in settings.folders {
             let root = ref.resolve()
@@ -118,16 +144,16 @@ final class PhotoLibrary {
                 if !names.isEmpty { found[root.path] = names }
             }
         }
-        folders = found
+        return found
     }
 
-    private func photos(in dir: URL) -> [String] {
+    private static func photos(in dir: URL) -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         return names.filter { !$0.hasPrefix(".") && Self.photoExtensions.contains(($0 as NSString).pathExtension.lowercased()) }
             .sorted(by: naturalLess)
     }
 
-    private func walk(_ dir: URL, root: URL, into found: inout [String: [String]]) {
+    private static func walk(_ dir: URL, root: URL, into found: inout [String: [String]]) {
         let names = photos(in: dir)
         // A folder the user picked counts even with one photo; discovered ones need a few.
         if !names.isEmpty && (dir == root || names.count >= Self.minDiscovered) {
@@ -157,8 +183,9 @@ final class PhotoLibrary {
         let all = folders[folder]!
         let seen = Set(shown[folder] ?? [])
         var fresh = all.filter { !seen.contains($0) }
-        if fresh.isEmpty {  // everything here was shown already: start this folder over
-            shown[folder] = []
+        if fresh.isEmpty {  // everything here was shown already: start these photos over
+            let current = Set(all)
+            shown[folder]?.removeAll { current.contains($0) }
             fresh = all
         }
         let n = settings.perGroup <= 0 ? fresh.count : min(settings.perGroup, fresh.count)

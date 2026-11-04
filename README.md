@@ -4,6 +4,8 @@
 
 A small native macOS app that plays an endless slideshow of your photo folders on a TV, with no ffmpeg, no server to set up and no cloud. Point it at a folder on your Mac or NAS, choose a TV and press Start.
 
+**New in 1.1:** choose which photos to show, by date, tag, rating or label. See [Filters](#filters).
+
 ![The TV Fotos window](docs/screenshot.png)
 
 ## What it does
@@ -15,9 +17,25 @@ A small native macOS app that plays an endless slideshow of your photo folders o
 - **Adjustable pace:** 3–15 seconds per photo and 0.5–3 seconds per transition.
 - **Quality:** 4K (HEVC), or Full HD (H.264) for older TVs.
 - **Photo formats:** JPEG, HEIC, PNG and TIFF, with camera orientation respected.
+- **Filters:** show only photos from a chosen period, years or seasons, or with chosen tags, a minimum rating or a label.
 - **Languages:** English, Polish and Danish, following the language of your Mac.
 
 The show has no sound. Start your music separately if you want some.
+
+## Filters
+
+![The Filters section](docs/filters.png)
+
+Filters use what is already stored in your photos: the capture date (EXIF or XMP), tags (IPTC or XMP), and the rating and label (XMP), such as those written by Lightroom. Different kinds of filters must all match. Within a kind any choice is enough, and for tags you can ask for all chosen ones instead. A counter shows how many photos match, and photos stay grouped by folder.
+
+The app reads this data once and remembers it in `photo-index.json`, next to its settings:
+
+- **First time:** this runs in the background, one photo at a time. On a home NAS, 7,578 photos took about 11 minutes. Until it ends, filters cover only the photos read so far.
+- **After that:** only new and changed photos are read, and deleted ones are forgotten. Checking those 7,578 photos took about 30 seconds.
+- **When it checks:** when the app opens and when you press Start, if filters are on, or when you click **Check for new photos**. With filters off, nothing is read.
+- **New photos:** photos found when you press Start join the next start of the show.
+
+Filtering by place and by people is not available yet.
 
 ## Where it can show photos
 
@@ -81,7 +99,7 @@ Your photos stay on your network. The app has no accounts, analytics or online s
 - **Network folders:** a NAS folder needs to be available when the show starts. The app can reconnect a saved folder after a restart.
 - **Memory:** expect about 0.8 GB of RAM for a 4K show.
 - **Receivers:** with HDMI Control (CEC), a TV and an AV receiver can switch each other's inputs and interrupt the show. Turning HDMI Control off on the receiver can help.
-- **Files on your Mac:** settings are in `~/Library/Application Support/TVFotos` and the log is `~/Library/Logs/TVFotos.log`.
+- **Files on your Mac:** settings and remembered photo data are in `~/Library/Application Support/TVFotos` and the log is `~/Library/Logs/TVFotos.log`.
 
 ## Testing without a TV
 

@@ -4,6 +4,8 @@
 
 Mała, natywna aplikacja na macOS, która wyświetla na telewizorze niekończący się pokaz zdjęć z Twoich folderów, bez ffmpeg, bez stawiania serwera i bez chmury. Wskazujesz folder na Macu lub NAS-ie, wybierasz telewizor i klikasz Start.
 
+**Nowość w wersji 1.1:** możesz wybrać, które zdjęcia mają być pokazywane, według daty, tagu, oceny lub etykiety. Zobacz [Filtry](#filtry).
+
 ![Okno TV Fotos](docs/screenshot.png)
 
 ## Co potrafi
@@ -15,9 +17,25 @@ Mała, natywna aplikacja na macOS, która wyświetla na telewizorze niekończąc
 - **Regulowane tempo:** 3–15 sekund na zdjęcie i 0,5–3 sekundy na przejście.
 - **Jakość:** 4K (HEVC) albo Full HD (H.264) dla starszych telewizorów.
 - **Formaty zdjęć:** JPEG, HEIC, PNG i TIFF, z zachowaniem orientacji z aparatu.
+- **Filtry:** tylko zdjęcia z wybranego okresu, lat lub pór roku, z wybranymi tagami, minimalną oceną lub etykietą.
 - **Języki:** polski, angielski i duński, zgodnie z językiem Maca.
 
 Pokaz nie ma dźwięku. Jeśli chcesz muzyki, włącz ją osobno.
+
+## Filtry
+
+![Sekcja Filtry](docs/filters.png)
+
+Filtry korzystają z tego, co już jest zapisane w zdjęciach: daty zrobienia (EXIF lub XMP), tagów (IPTC lub XMP) oraz oceny i etykiety (XMP), np. zapisanych przez Lightrooma. Różne rodzaje filtrów muszą pasować jednocześnie. W ramach jednego rodzaju wystarczy dowolny wybór, a przy tagach można wymagać wszystkich wybranych. Licznik pokazuje, ile zdjęć pasuje, a zdjęcia dalej są grupowane według folderów.
+
+Aplikacja odczytuje te dane raz i zapamiętuje je w pliku `photo-index.json`, obok ustawień:
+
+- **Pierwszy raz:** odczyt działa w tle, po jednym zdjęciu. Na domowym NAS-ie 7578 zdjęć zajęło około 11 minut. Do tego czasu filtry obejmują tylko odczytane zdjęcia.
+- **Później:** odczytywane są tylko nowe i zmienione zdjęcia, a usunięte są zapominane. Sprawdzenie tych 7578 zdjęć zajęło około 30 sekund.
+- **Kiedy sprawdza:** przy otwarciu aplikacji i po kliknięciu Start, jeśli filtry są włączone, albo po kliknięciu **Sprawdź nowe zdjęcia**. Przy wyłączonych filtrach nic nie jest odczytywane.
+- **Nowe zdjęcia:** zdjęcia znalezione po kliknięciu Start dołączą przy następnym uruchomieniu pokazu.
+
+Filtrów według miejsc i osób jeszcze nie ma.
 
 ## Gdzie można wyświetlać zdjęcia
 
@@ -81,7 +99,7 @@ Zdjęcia zostają w Twojej sieci. Aplikacja nie ma kont, analityki ani usług on
 - **Foldery sieciowe:** folder na NAS-ie musi być dostępny w chwili startu pokazu. Zapisany folder aplikacja potrafi podłączyć ponownie po restarcie.
 - **Pamięć:** pokaz 4K zajmuje około 0,8 GB RAM.
 - **Amplitunery:** przy HDMI Control (CEC) telewizor i amplituner mogą przełączać sobie wejścia i przerywać pokaz. Może pomóc wyłączenie HDMI Control w amplitunerze.
-- **Pliki na Macu:** ustawienia są w `~/Library/Application Support/TVFotos`, a dziennik to `~/Library/Logs/TVFotos.log`.
+- **Pliki na Macu:** ustawienia i zapamiętane dane zdjęć są w `~/Library/Application Support/TVFotos`, a dziennik to `~/Library/Logs/TVFotos.log`.
 
 ## Test bez telewizora
 
