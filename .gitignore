@@ -1,0 +1,6 @@
+.DS_Store
+._*
+*.app
+*.zip
+*.ts
+AppIcon.iconset/
