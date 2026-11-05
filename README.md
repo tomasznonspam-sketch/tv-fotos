@@ -1,6 +1,6 @@
 # TV Fotos
 
-**English** · [Polski](README.pl.md)
+**English** · [Dansk](README.da.md) · [Polski](README.pl.md)
 
 A small native macOS app that plays an endless slideshow of your photo folders on a TV, with no ffmpeg, no server to set up and no cloud. Point it at a folder on your Mac or NAS, choose a TV and press Start.
 

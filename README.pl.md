@@ -1,6 +1,6 @@
 # TV Fotos
 
-[English](README.md) · **Polski**
+[English](README.md) · [Dansk](README.da.md) · **Polski**
 
 Mała, natywna aplikacja na macOS, która wyświetla na telewizorze niekończący się pokaz zdjęć z Twoich folderów, bez ffmpeg, bez stawiania serwera i bez chmury. Wskazujesz folder na Macu lub NAS-ie, wybierasz telewizor i klikasz Start.
 
