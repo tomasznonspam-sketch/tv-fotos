@@ -1,5 +1,7 @@
 "app.name" = "TV Fotos";
 "status.stopped" = "Pokaz zatrzymany.";
+"status.tvstopped" = "Pokaz zatrzymany na: %@.";
+"status.tvgone" = "%@ nie odpowiada (wyłączony?). Pokaz zatrzymany.";
 "status.scanning" = "Szukam zdjęć w wybranych folderach…";
 "status.playing" = "Gra na: %@ · folder: %@";
 "status.starting" = "Uruchamiam na: %@…";
@@ -35,6 +37,11 @@
 "section.tempo" = "Tempo i przejścia";
 "tempo.photo" = "Czas jednego zdjęcia: %.1f s";
 "tempo.fade" = "Płynne przejście: %.1f s";
+"style" = "Przejścia";
+"style.dissolve" = "Przenikanie";
+"style.lens" = "Soczewka";
+"style.lens.note" = "Kolejne zdjęcia czekają przy brzegach jako miniatury i powoli rosną. Pokazane zdjęcie maleje i gaśnie, a w tym czasie następne rośnie ze swojego miejsca do pełnego ekranu.";
+"tempo.move" = "Ruch między zdjęciami: %.1f s";
 "button.start" = "Start";
 "button.restart" = "Uruchom ponownie z nowymi ustawieniami";
 "button.stop" = "Zatrzymaj";
@@ -80,3 +87,26 @@
 "filter.clear" = "Wyczyść filtry";
 "filter.reread" = "Sprawdź nowe zdjęcia";
 "error.nomatch" = "Żadne zdjęcie nie pasuje do wybranych filtrów.";
+"lang" = "pl";
+"section.remote" = "Sterowanie z iPada lub telefonu";
+"remote.enabled" = "Pozwól sterować pokazem z przeglądarki w sieci lokalnej";
+"remote.open" = "Otwórz ten adres w Safari na iPadzie albo zeskanuj kod aparatem:";
+"remote.note" = "Strona pokazuje podgląd i stan pokazu. Można z niej uruchomić i zatrzymać pokaz oraz zmienić urządzenie, foldery, filtry i tempo. Każdy w Twojej sieci lokalnej, kto otworzy ten adres, może to zrobić i zobaczyć nazwy folderów na dyskach i NAS-ie podłączonych do Maca. Aplikacja musi być otwarta na Macu.";
+"remote.error" = "Nie udało się otworzyć portu %ld. Możliwe, że używa go inny program.";
+"remote.nopreview" = "Brak podglądu";
+"remote.offline" = "Brak połączenia z TV Fotos na Macu. Sprawdź, czy aplikacja jest otwarta.";
+"remote.browse.add" = "Dodaj ten folder";
+"remote.browse.up" = "W górę";
+"remote.browse.places" = "Dyski i NAS";
+"remote.browse.cancel" = "Anuluj";
+"remote.browse.empty" = "Brak podfolderów.";
+"remote.tags.more" = "Pozostałe tagi (%ld) znajdziesz, wpisując nazwę.";
+
+/* Moving photos */
+"section.live" = "Ruchome zdjęcia";
+"live.enabled" = "Ożywiaj zdjęcia, które mają gotowy klip";
+"live.change" = "Zmień…";
+"live.count" = "Gotowych klipów: %d";
+"live.choose.prompt" = "Wybierz";
+"live.choose.message" = "Wybierz folder z klipami ruchomych zdjęć (z plikiem index.json).";
+"live.note" = "Klipy robi osobne narzędzie (opis w README). Zdjęcie wchodzi jak zwykle, a przed przejściem do następnego porusza się na nim to, co może się ruszać; reszta zostaje ostrym zdjęciem. Działa w pokazie z soczewką i w przenikaniu na telewizorze.";

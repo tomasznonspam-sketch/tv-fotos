@@ -206,7 +206,7 @@ final class PhotoIndex {
         }
         let started = Date()
         onChange?()
-        let listing = PhotoLibrary.list(settings)
+        let (listing, stamps) = PhotoLibrary.listWithStamps(settings)
         let paths = listing.flatMap { folder, names in names.map { "\(folder)/\($0)" } }.sorted(by: naturalLess)
         let stillCurrent: Bool = locked {
             guard id == runID else { return false }
@@ -221,13 +221,19 @@ final class PhotoIndex {
         for (i, path) in paths.enumerated() {
             if locked({ id != runID }) { return }
             autoreleasepool {
-                var st = stat()
-                guard stat(path, &st) == 0 else {
-                    locked { progressValue.unreadable += 1 }
-                    return
+                // The listing brought size and time along; ask about the file itself only
+                // if it did not.
+                let mtime: Double, size: Int64
+                if let stamp = stamps[path] {
+                    (mtime, size) = (stamp.mtime, stamp.size)
+                } else {
+                    var st = stat()
+                    guard stat(path, &st) == 0 else {
+                        locked { progressValue.unreadable += 1 }
+                        return
+                    }
+                    (mtime, size) = (Double(st.st_mtimespec.tv_sec), Int64(st.st_size))
                 }
-                let mtime = Double(st.st_mtimespec.tv_sec)
-                let size = Int64(st.st_size)
                 let known = locked { entries[path] }
                 if known?.mtime == mtime, known?.size == size { return }
                 let meta = Self.read(path, mtime: mtime, size: size)

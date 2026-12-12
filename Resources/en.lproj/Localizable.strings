@@ -1,5 +1,7 @@
 "app.name" = "TV Fotos";
 "status.stopped" = "The show is stopped.";
+"status.tvstopped" = "The show was stopped on %@.";
+"status.tvgone" = "%@ does not answer (switched off?). The show is stopped.";
 "status.scanning" = "Looking for photos in the chosen folders…";
 "status.playing" = "Playing on %@ · folder: %@";
 "status.starting" = "Starting on %@…";
@@ -35,6 +37,11 @@
 "section.tempo" = "Pace and transitions";
 "tempo.photo" = "Time per photo: %.1f s";
 "tempo.fade" = "Smooth transition: %.1f s";
+"style" = "Transitions";
+"style.dissolve" = "Crossfade";
+"style.lens" = "Lens";
+"style.lens.note" = "The next photos wait as thumbnails along the edges and slowly grow. The shown photo shrinks and fades out while the next one grows from its place to the full screen.";
+"tempo.move" = "Move between photos: %.1f s";
 "button.start" = "Start";
 "button.restart" = "Restart with new settings";
 "button.stop" = "Stop";
@@ -80,3 +87,26 @@
 "filter.clear" = "Clear filters";
 "filter.reread" = "Check for new photos";
 "error.nomatch" = "No photos match the chosen filters.";
+"lang" = "en";
+"section.remote" = "Control from an iPad or phone";
+"remote.enabled" = "Allow controlling the show from a browser on the local network";
+"remote.open" = "Open this address in Safari on the iPad, or scan the code with its camera:";
+"remote.note" = "The page shows a preview and the state of the show. From it you can start and stop the show and change the device, folders, filters and pace. Anyone on your local network who opens the address can do this and see the names of the folders on the drives and NAS connected to the Mac. The app must be open on the Mac.";
+"remote.error" = "Port %ld could not be opened. Another program may be using it.";
+"remote.nopreview" = "No preview";
+"remote.offline" = "No connection to TV Fotos on the Mac. Check that the app is open.";
+"remote.browse.add" = "Add this folder";
+"remote.browse.up" = "Up";
+"remote.browse.places" = "Drives and NAS";
+"remote.browse.cancel" = "Cancel";
+"remote.browse.empty" = "No subfolders.";
+"remote.tags.more" = "Type a name to find the other tags (%ld).";
+
+/* Moving photos */
+"section.live" = "Moving photos";
+"live.enabled" = "Bring photos to life when a clip is ready";
+"live.change" = "Change…";
+"live.count" = "Clips ready: %d";
+"live.choose.prompt" = "Choose";
+"live.choose.message" = "Choose the folder with the moving-photo clips (it holds index.json).";
+"live.note" = "The clips are made by a separate tool (see the README). A photo comes in as usual, and before the move to the next one, what can move in it comes alive; the rest stays the sharp photo. Works with the lens transitions, and with the crossfade on a TV.";

@@ -37,6 +37,25 @@ Aplikacja odczytuje te dane raz i zapamiętuje je w pliku `photo-index.json`, ob
 
 Filtrów według miejsc i osób jeszcze nie ma.
 
+## Ruchome zdjęcia
+
+Zdjęcia mogą na chwilę ożyć, jak ruchome zdjęcia w gazecie czarodziejów: zdjęcie wchodzi jak zwykle, a przed przejściem do następnego porusza się na nim to, co może się ruszać (waran odchodzi, liście się kołyszą, woda faluje). Z klipu bierze się tylko to, co się rusza, przez miękką maskę; reszta zostaje ostrym zdjęciem. Nic się nie zapętla.
+
+TV Fotos nie robi klipów, tylko pokazuje klipy zrobione wcześniej, więc sam pokaz zostaje lekki. Włącz **Ruchome zdjęcia** i wybierz folder z klipami. Musi w nim być `index.json`:
+
+```json
+{"photos": {"/Users/me/Pictures/2019/waran.jpg": {
+  "clip": "waran.mov", "mask": "waran-maska.png", "fps": 24, "frames": 121,
+  "crop": [0.0, 0.0, 1.0, 1.0], "mtime": 1553500000}}}
+```
+
+- `clip`: krótki film (HEVC lub H.264), na którym zdjęcie ożywa, przy nieruchomej kamerze. Pierwsza klatka powinna być taka jak zdjęcie.
+- `mask`: obraz w odcieniach szarości, biały tam, gdzie coś się rusza, w rozmiarze klipu.
+- `crop`: część wyprostowanego zdjęcia, którą pokazuje klip, 0–1 od lewego górnego rogu (x, y, szerokość, wysokość).
+- `mtime`: czas zmiany zdjęcia; zdjęcie zmienione później pokazuje się nieruchome.
+
+Indeks jest czytany na nowo w trakcie pokazu, więc klipy dodane w międzyczasie też się pojawią. Klipy można zrobić dowolnym modelem zdjęcie→film; autor robi je na Macu modelem Wan 2.2 TI2V-5B, co trwa ponad godzinę na zdjęcie. Działa z przejściami „soczewka” wszędzie, a z przenikaniem na telewizorze, AirPlay i Chromecaście.
+
 ## Gdzie można wyświetlać zdjęcia
 
 | Urządzenie | Sposób | Stan |
@@ -88,14 +107,14 @@ Aplikacja trafi do `~/Applications/TV Fotos.app` i zastąpi kopię, która już 
 3. **Rysowanie:** Core Image tworzy klatki: postój, przenikanie i przejście przez czerń.
 4. **Kodowanie:** sprzętowy koder (VideoToolbox) zamienia klatki na HEVC lub H.264 w strumieniu MPEG-TS.
 5. **Udostępnianie:** mały serwer HTTP w aplikacji przekazuje strumień telewizorowi. DLNA dostaje jeden ciągły strumień, AirPlay i Google Cast dostają HLS na żywo. Ekran Maca pomija strumień i rysuje obraz bezpośrednio.
-6. **Sterowanie:** telewizor jest wyszukiwany w sieci (SSDP lub Bonjour) i dostaje polecenie odtwarzania. Gdy telewizor DLNA się zatrzyma, aplikacja uruchamia strumień ponownie.
+6. **Sterowanie:** telewizor jest wyszukiwany w sieci (SSDP lub Bonjour) i dostaje polecenie odtwarzania. Stop na pilocie telewizora albo wyłączenie telewizora kończy pokaz; pauza i odtwarzanie z pilota działają normalnie.
 
 Zdjęcia zostają w Twojej sieci. Aplikacja nie ma kont, analityki ani usług online, a w trakcie pokazu strumień może odczytać urządzenie w sieci lokalnej.
 
 ## Warto wiedzieć
 
 - **Aplikacja musi być otwarta:** obraz powstaje na bieżąco na Macu, więc po jej zamknięciu pokaz się kończy.
-- **Mac nie może zasnąć:** aplikacja jeszcze temu nie zapobiega, więc na czas pokazu wyłącz usypianie Maca.
+- **Mac nie zasypia:** dopóki pokaz jest oglądany, aplikacja nie pozwala Macowi zasnąć (a przy pokazie na ekranie Maca także ekranowi). Gdy telewizor przez kilka minut nie czyta strumienia, Mac może znów zasnąć.
 - **Foldery sieciowe:** folder na NAS-ie musi być dostępny w chwili startu pokazu. Zapisany folder aplikacja potrafi podłączyć ponownie po restarcie.
 - **Pamięć:** pokaz 4K zajmuje około 0,8 GB RAM.
 - **Amplitunery:** przy HDMI Control (CEC) telewizor i amplituner mogą przełączać sobie wejścia i przerywać pokaz. Może pomóc wyłączenie HDMI Control w amplitunerze.

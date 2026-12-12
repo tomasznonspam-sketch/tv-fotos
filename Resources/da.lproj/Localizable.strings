@@ -1,5 +1,7 @@
 "app.name" = "TV Fotos";
 "status.stopped" = "Billedshowet er stoppet.";
+"status.tvstopped" = "Billedshowet blev stoppet på %@.";
+"status.tvgone" = "%@ svarer ikke (slukket?). Billedshowet er stoppet.";
 "status.scanning" = "Leder efter billeder i de valgte mapper…";
 "status.playing" = "Vises på %@ · mappe: %@";
 "status.starting" = "Starter på %@…";
@@ -35,6 +37,11 @@
 "section.tempo" = "Tempo og overgange";
 "tempo.photo" = "Tid pr. billede: %.1f s";
 "tempo.fade" = "Blød overgang: %.1f s";
+"style" = "Overgange";
+"style.dissolve" = "Overtoning";
+"style.lens" = "Linse";
+"style.lens.note" = "De næste billeder venter som miniaturer ved kanterne og vokser langsomt. Det viste billede bliver mindre og toner ud, mens det næste vokser fra sin plads til fuld skærm.";
+"tempo.move" = "Bevægelse mellem billeder: %.1f s";
 "button.start" = "Start";
 "button.restart" = "Start igen med nye indstillinger";
 "button.stop" = "Stop";
@@ -80,3 +87,26 @@
 "filter.clear" = "Ryd filtre";
 "filter.reread" = "Søg efter nye billeder";
 "error.nomatch" = "Ingen billeder passer til de valgte filtre.";
+"lang" = "da";
+"section.remote" = "Styring fra iPad eller telefon";
+"remote.enabled" = "Tillad styring af showet fra en browser på det lokale netværk";
+"remote.open" = "Åbn denne adresse i Safari på iPad'en, eller scan koden med kameraet:";
+"remote.note" = "Siden viser en forhåndsvisning og showets status. Herfra kan du starte og stoppe showet og skifte enhed, mapper, filtre og tempo. Alle på dit lokale netværk, der åbner adressen, kan gøre det og se navnene på mapperne på de drev og den NAS, der er tilsluttet Mac'en. Programmet skal være åbent på Mac'en.";
+"remote.error" = "Port %ld kunne ikke åbnes. Måske bruger et andet program den.";
+"remote.nopreview" = "Ingen forhåndsvisning";
+"remote.offline" = "Ingen forbindelse til TV Fotos på Mac'en. Tjek, at programmet er åbent.";
+"remote.browse.add" = "Tilføj denne mappe";
+"remote.browse.up" = "Op";
+"remote.browse.places" = "Drev og NAS";
+"remote.browse.cancel" = "Annuller";
+"remote.browse.empty" = "Ingen undermapper.";
+"remote.tags.more" = "De øvrige tags (%ld) finder du ved at skrive navnet.";
+
+/* Moving photos */
+"section.live" = "Levende billeder";
+"live.enabled" = "Gør billeder levende, når der er et klip klar";
+"live.change" = "Skift…";
+"live.count" = "Klip klar: %d";
+"live.choose.prompt" = "Vælg";
+"live.choose.message" = "Vælg mappen med klip til levende billeder (den indeholder index.json).";
+"live.note" = "Klippene laves af et separat værktøj (se README). Et billede kommer ind som sædvanligt, og før skiftet til det næste kommer det, der kan bevæge sig, til live; resten forbliver det skarpe billede. Virker med linse-overgangene og med overtoning på et tv.";

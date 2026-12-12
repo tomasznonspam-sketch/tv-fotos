@@ -8,13 +8,27 @@ let supportDir: URL = {
     return u
 }()
 
+private let logQueue = DispatchQueue(label: "dk.fo-to.tvfotos.log")
+private let logStamp = ISO8601DateFormatter()
+private let logLimit = 1_000_000
+
+/// Adds a line to ~/Library/Logs/TVFotos.log. The log is kept to about a megabyte, plus
+/// the megabyte before it in TVFotos.old.log.
 func appLog(_ s: String) {
-    let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/TVFotos.log")
-    let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
-    if let h = try? FileHandle(forWritingTo: url) {
-        h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
-    } else {
-        try? line.write(to: url, atomically: true, encoding: .utf8)
+    let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
+    let url = logs.appendingPathComponent("TVFotos.log")
+    let line = "\(logStamp.string(from: Date())) \(s)\n"
+    logQueue.sync {
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > logLimit {
+            let old = logs.appendingPathComponent("TVFotos.old.log")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: url, to: old)
+        }
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 }
 
@@ -57,7 +71,20 @@ struct Settings: Codable, Equatable {
     var secondsPerPhoto = 5.0
     var fade = 1.6
     var quality = Quality.uhdHEVC
+    // Optional in the file so settings saved before transition styles existed still load.
+    private var transitionStyle: TransitionStyle?
+    var transition: TransitionStyle {
+        get { transitionStyle ?? .dissolve }
+        set { transitionStyle = newValue }
+    }
     var deviceID: String?
+    // Optional in the file so older settings still load.
+    private var remoteControl: Bool?
+    /// The control page for an iPad or phone on the local network.
+    var remote: Bool {
+        get { remoteControl ?? false }
+        set { remoteControl = newValue }
+    }
     // Optional in the file so settings saved before filters existed still load.
     private var photoFilter: PhotoFilter?
     private var hiddenTagKeys: Set<String>?
@@ -70,6 +97,8 @@ struct Settings: Codable, Equatable {
         get { hiddenTagKeys ?? [] }
         set { hiddenTagKeys = newValue }
     }
+    /// The folder with moving-photo clips (see Live.swift); nil = photos stay still.
+    var liveFolder: FolderRef?
 
     static let url = supportDir.appendingPathComponent("settings.json")
 
@@ -132,39 +161,60 @@ final class PhotoLibrary {
         folders = found
     }
 
+    /// Size and change time of a file, which tell whether it has to be read again.
+    struct Stamp: Equatable {
+        var mtime: Double   // whole seconds since 1970
+        var size: Int64
+    }
+
     /// The photos of the chosen folders, before any filter.
     static func list(_ settings: Settings) -> [String: [String]] {
+        listWithStamps(settings).folders
+    }
+
+    /// The same, with the stamp of every photo by its full path. A folder is asked once
+    /// for its names, sizes and times together, which on a network share is far quicker
+    /// than asking about every file.
+    static func listWithStamps(_ settings: Settings) -> (folders: [String: [String]], stamps: [String: Stamp]) {
         var found: [String: [String]] = [:]
+        var stamps: [String: Stamp] = [:]
         for ref in settings.folders {
-            let root = ref.resolve()
-            if settings.includeSubfolders {
-                walk(root, root: root, into: &found)
-            } else {
-                let names = photos(in: root)
-                if !names.isEmpty { found[root.path] = names }
+            walk(ref.resolve(), picked: true, deep: settings.includeSubfolders, into: &found, &stamps)
+        }
+        return (found, stamps)
+    }
+
+    private static let listKeys: [URLResourceKey] = [.isDirectoryKey, .isHiddenKey, .contentModificationDateKey, .fileSizeKey]
+
+    private static func walk(_ dir: URL, picked: Bool, deep: Bool, into found: inout [String: [String]],
+                             _ stamps: inout [String: Stamp]) {
+        let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: listKeys)) ?? []
+        let keys = Set(listKeys)
+        var photos: [(name: String, stamp: Stamp?)] = []
+        var subs: [URL] = []
+        for item in items {
+            let name = item.lastPathComponent
+            let v = try? item.resourceValues(forKeys: keys)
+            if v?.isDirectory == true {
+                if v?.isHidden != true && !Self.skipDirs.contains(name) { subs.append(item) }
+            } else if !name.hasPrefix("."), Self.photoExtensions.contains((name as NSString).pathExtension.lowercased()) {
+                var stamp: Stamp?
+                if let date = v?.contentModificationDate, let size = v?.fileSize {
+                    stamp = Stamp(mtime: date.timeIntervalSince1970.rounded(.down), size: Int64(size))
+                }
+                photos.append((name, stamp))
             }
         }
-        return found
-    }
-
-    private static func photos(in dir: URL) -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        return names.filter { !$0.hasPrefix(".") && Self.photoExtensions.contains(($0 as NSString).pathExtension.lowercased()) }
-            .sorted(by: naturalLess)
-    }
-
-    private static func walk(_ dir: URL, root: URL, into found: inout [String: [String]]) {
-        let names = photos(in: dir)
         // A folder the user picked counts even with one photo; discovered ones need a few.
-        if !names.isEmpty && (dir == root || names.count >= Self.minDiscovered) {
-            found[dir.path] = names
+        if !photos.isEmpty && (picked || photos.count >= Self.minDiscovered) {
+            let folder = dir.path
+            found[folder] = photos.map(\.name).sorted(by: naturalLess)
+            for p in photos { stamps["\(folder)/\(p.name)"] = p.stamp }
         }
-        let subs = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey],
-                                                                   options: [.skipsHiddenFiles])) ?? [])
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            .filter { !Self.skipDirs.contains($0.lastPathComponent) }
-            .sorted { naturalLess($0.lastPathComponent, $1.lastPathComponent) }
-        for s in subs { walk(s, root: root, into: &found) }
+        guard deep else { return }
+        for s in subs.sorted(by: { naturalLess($0.lastPathComponent, $1.lastPathComponent) }) {
+            walk(s, picked: false, deep: true, into: &found, &stamps)
+        }
     }
 
     /// The next group of photos to show (full paths), and its folder.

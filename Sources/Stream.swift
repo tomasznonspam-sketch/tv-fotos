@@ -12,9 +12,12 @@ final class ChunkQueue {
     private var starts: [Int: Int64] = [:]   // first PTS of each chunk (90 kHz)
     private var pending = Data()
     private var pendingStart: Int64 = 0
-    private(set) var writeIndex = 0
+    private var written = 0
+    private var read = 0
+    /// How many chunks have been produced.
+    var writeIndex: Int { cond.lock(); defer { cond.unlock() }; return written }
     /// The chunk a reader resumes from after reconnecting.
-    private(set) var readIndex = 0
+    var readIndex: Int { cond.lock(); defer { cond.unlock() }; return read }
     private var closed = false
     let maxAhead: Int
     /// How many already-read chunks stay available (HLS players fetch a few behind the edge).
@@ -25,9 +28,9 @@ final class ChunkQueue {
     func append(_ d: Data, startsChunk: Bool, pts: Int64) {
         cond.lock()
         if startsChunk && !pending.isEmpty {
-            chunks[writeIndex] = pending
-            starts[writeIndex] = pendingStart
-            writeIndex += 1
+            chunks[written] = pending
+            starts[written] = pendingStart
+            written += 1
             pending = Data()
             cond.broadcast()
         }
@@ -52,7 +55,7 @@ final class ChunkQueue {
     /// Blocks the producer while the reader is far behind.
     func waitForRoom() -> Bool {
         cond.lock(); defer { cond.unlock() }
-        while !closed && writeIndex - readIndex > maxAhead { cond.wait() }
+        while !closed && written - read > maxAhead { cond.wait() }
         return !closed
     }
 
@@ -65,7 +68,7 @@ final class ChunkQueue {
 
     func markRead(_ i: Int) {
         cond.lock()
-        readIndex = i + 1
+        read = i + 1
         for k in chunks.keys where k < i - keep { chunks[k] = nil; starts[k] = nil }
         cond.broadcast()
         cond.unlock()
@@ -73,17 +76,6 @@ final class ChunkQueue {
 
     func close() {
         cond.lock(); closed = true; cond.broadcast(); cond.unlock()
-    }
-}
-
-/// A photo being decoded in the background; get() waits for it.
-final class PendingImage {
-    private var image: CIImage?
-    private let ready = DispatchSemaphore(value: 0)
-    func set(_ i: CIImage) { image = i; ready.signal() }
-    func get() -> CIImage {
-        ready.wait(); ready.signal()
-        return image!
     }
 }
 
@@ -114,7 +106,6 @@ final class StreamProducer {
     var onGroup: ((String) -> Void)?
     var onError: ((String) -> Void)?
     private var stopped = false
-    private let loadQueue = DispatchQueue(label: "photo-loader", qos: .utility)
 
     init(settings: Settings, library: PhotoLibrary, queue: ChunkQueue, format: StreamFormat) {
         self.settings = settings
@@ -145,46 +136,120 @@ final class StreamProducer {
         encoder.onFrame = { [queue] au, pts, key in
             queue.append(mux.mux(au, pts: pts, key: key), startsChunk: key, pts: pts)
         }
-        let black = canvasImage(nil, width, height)
-        while !stopped, let group = library.nextGroup() {
-            onGroup?(group.folder)
-            // Photos load one at a time on a serial queue while the previous one is encoded,
-            // so at most two decoded photos are in memory.
-            var pending: [Int: PendingImage] = [:]
-            func ensure(_ i: Int) {
-                guard i < group.photos.count, pending[i] == nil else { return }
-                let p = PendingImage()
-                let url = group.photos[i]
-                loadQueue.async { [width, height] in
-                    p.set(canvasImage(ImageLoader.load(url, fitting: width, height), width, height))
-                }
-                pending[i] = p
+        if settings.transition == .lens {
+            runLens(encoder)
+        } else {
+            runGroups(encoder)
+        }
+        encoder.finish()
+        // Only a stop ends a show; getting here without one means the photos ran out or
+        // can no longer be read (a network folder that went away).
+        if !stopped { onError?(L("error.nophotos")) }
+    }
+
+    private func runLens(_ encoder: VideoEncoder) {
+        let show = LensShow(library: library, width: width, height: height,
+                            period: settings.period, transition: settings.fadeSeconds)
+        show.onGroup = onGroup
+        var n = 0
+        var still: CVPixelBuffer?
+        while !stopped && !show.exhausted && queue.waitForRoom() {
+            // A bare Thread has no autorelease pool: drain CoreImage/VideoToolbox objects each frame.
+            autoreleasepool {
+                let img = show.frame(at: Double(n) / Double(fps))
+                Preview.shared.offer(img)
+                // While a photo fills the screen nothing moves: the frame is drawn once
+                // and encoded again, as in a crossfade show.
+                if !show.unchanged || still == nil { still = encoder.render(img) }
+                if let still { encoder.encode(still) }
             }
-            func image(_ i: Int) -> CIImage { i < 0 ? black : pending[i]!.get() }
-            let timeline = GroupTimeline(count: group.photos.count, fps: fps,
-                                         period: settings.period, fade: settings.fadeSeconds)
-            for k in 0..<group.photos.count where !stopped {
-                pending = pending.filter { $0.key >= k }   // forget photos already shown
-                ensure(k)
-                ensure(k + 1)
-                var still: (Int, CVPixelBuffer)?
-                for f in timeline.frames(for: k) {
+            n += 1
+        }
+        show.stop()
+    }
+
+    /// A photo of a crossfade show: on its canvas, with its moving-photo clip if it has one.
+    private struct Shown {
+        let image: CIImage
+        let clip: LiveClip?
+        let rect: CGRect
+    }
+
+    private func runGroups(_ encoder: VideoEncoder) {
+        let black = canvasImage(nil, width, height)
+        let timeline = GroupTimeline(fps: fps, period: settings.period, fade: settings.fadeSeconds)
+        var unreadable = 0
+        while !stopped, let group = library.nextGroup() {
+            // Photos are decoded one ahead, so two are in memory. A file that cannot be
+            // read is left out instead of showing black for its turn.
+            var urls = group.photos[...]
+            func nextPhoto() -> Shown? {
+                while !stopped, let url = urls.popFirst() {
+                    let cg = autoreleasepool { ImageLoader.load(url, fitting: width, height) }
+                    if let cg {
+                        // Where the photo sits on the canvas (centred), in Core Image coordinates.
+                        let x = ((Double(width) - Double(cg.width)) / 2).rounded()
+                        let top = ((Double(height) - Double(cg.height)) / 2).rounded()
+                        let rect = CGRect(x: x, y: Double(height) - top - Double(cg.height),
+                                          width: Double(cg.width), height: Double(cg.height))
+                        return Shown(image: canvasImage(cg, width, height), clip: LiveClips.shared.clip(for: url), rect: rect)
+                    }
+                    appLog("cannot read \(url.lastPathComponent)")
+                }
+                return nil
+            }
+            guard var current = nextPhoto() else {
+                // Whole groups without one readable photo: the folders are gone.
+                unreadable += 1
+                if unreadable >= 5 { return }
+                continue
+            }
+            unreadable = 0
+            onGroup?(group.folder)
+            var first = true
+            while !stopped {
+                let next = nextPhoto()
+                current.clip?.prepare()
+                let frames = timeline.frames(first: first, last: next == nil)
+                // A moving photo comes alive during the hold and ends just before the move on.
+                let lead = frames.prefix { if case .blend(.black, .current, _) = $0 { return true }; return false }.count
+                let holds = frames.filter { if case .hold(.current) = $0 { return true }; return false }.count
+                let start = current.clip?.start(hold: Double(holds) / Double(fps)) ?? 0
+                var still: (GroupTimeline.Slot, Int, CVPixelBuffer)?
+                for (fi, f) in frames.enumerated() {
                     if stopped || !queue.waitForRoom() { break }
-                    // A bare Thread has no autorelease pool: drain CoreImage/VideoToolbox objects each frame.
                     autoreleasepool {
+                        var shown = current.image, key = -1
+                        if fi >= lead, let clip = current.clip,
+                           let c = clip.composite(over: current.image, photoRect: current.rect,
+                                                  at: Double(fi - lead) / Double(fps) - start) {
+                            (shown, key) = (c.image, c.key)
+                        }
+                        func image(_ slot: GroupTimeline.Slot) -> CIImage {
+                            switch slot {
+                            case .current: return shown
+                            case .next: return next?.image ?? black
+                            case .black: return black
+                            }
+                        }
                         switch f {
-                        case .hold(let i):
-                            if still?.0 != i, let pb = encoder.render(image(i)) { still = (i, pb) }
-                            if let pb = still?.1 { encoder.encode(pb) }
+                        case .hold(let slot):
+                            let k = slot == .current ? key : -1
+                            Preview.shared.offer(image(slot))
+                            if still?.0 != slot || still?.1 != k, let pb = encoder.render(image(slot)) { still = (slot, k, pb) }
+                            if let pb = still?.2 { encoder.encode(pb) }
                         case .blend(let a, let b, let t):
-                            if let pb = encoder.render(dissolve(image(a), image(b), t)) { encoder.encode(pb) }
+                            let img = dissolve(image(a), image(b), t)
+                            Preview.shared.offer(img)
+                            if let pb = encoder.render(img) { encoder.encode(pb) }
                         }
                     }
                 }
+                guard let next else { break }
+                current = next
+                first = false
             }
         }
-        if !stopped && library.folders.isEmpty { onError?(L("error.nophotos")) }
-        encoder.finish()
     }
 }
 
@@ -217,6 +282,10 @@ final class StreamServer {
         l.start(queue: ioQueue)
         _ = ready.wait(timeout: .now() + 5)
         port = l.port?.rawValue ?? 0
+        guard port != 0 else {
+            l.cancel()
+            throw NSError(domain: "StreamServer", code: 1)
+        }
         listener = l
         if hls {
             let t = Thread { [weak self] in self?.publishLoop() }

@@ -10,7 +10,7 @@ final class VideoEncoder {
     let hevc: Bool
     private var session: VTCompressionSession?
     private var pool: CVPixelBufferPool?
-    private let ci = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+    private let ci = Surface.context([.cacheIntermediates: false, .workingColorSpace: Surface.sRGB])
     private let rec709 = CGColorSpace(name: CGColorSpace.itur_709)!
     private let inFlight = DispatchSemaphore(value: 6)  // bounds memory held by queued frames
     private var frameIndex: Int64 = 0

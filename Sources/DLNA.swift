@@ -125,14 +125,22 @@ enum SSDP {
     }
 }
 
-/// Plays the stream on a renderer and keeps it playing.
+/// Plays the stream on a renderer and watches it. The TV's own remote is in charge: Stop
+/// (or switching the TV off or to another input) ends the show, and Pause is left alone.
 final class DLNAController {
+    enum End { case stoppedOnTV, unreachable }
+
     let renderer: DLNARenderer
     private let avt = "urn:schemas-upnp-org:service:AVTransport:1"
     private var timer: DispatchSourceTimer?
-    private var restarts: [Date] = []
+    private var restarts = 0
+    private var played = false
+    private var silent = 0
+    private var ended = false
     private var streamURL: URL?
     var onLog: ((String) -> Void)?
+    /// Called once, from a background queue, when the TV ended the show.
+    var onEnd: ((End) -> Void)?
 
     init(renderer: DLNARenderer) { self.renderer = renderer }
 
@@ -159,8 +167,10 @@ final class DLNAController {
         return result
     }
 
-    func state() -> String {
+    /// The transport state, such as PLAYING or STOPPED; nil if the TV does not answer.
+    func state() -> String? {
         let r = soap("GetTransportInfo")
+        guard r.ok else { return nil }
         return SSDP.tag("CurrentTransportState", in: Substring(r.body)) ?? "?"
     }
 
@@ -184,34 +194,55 @@ final class DLNAController {
         return soap("Play", "<Speed>1</Speed>").ok
     }
 
-    /// Every 15 s: resume when paused; restart when stopped, but at most 3 times in 15 minutes
-    /// so someone who leaves the slideshow with the remote is not pulled back forever.
+    /// Every 5 s. Once the TV has played, a stop means someone stopped it (the remote, the
+    /// TV switched off or to another input): the show ends instead of starting again.
+    /// Before that, a TV that did not start is asked again, at most 3 times.
+    /// No answer for about a minute (the TV is off) also ends the show.
     func startWatchdog(title: String) {
         let t = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        t.schedule(deadline: .now() + 15, repeating: 15)
+        t.schedule(deadline: .now() + 5, repeating: 5)
         t.setEventHandler { [weak self] in
-            guard let self, let url = self.streamURL else { return }
-            let s = self.state()
-            if s == "PAUSED_PLAYBACK" {
-                self.onLog?("paused -> play")
-                self.soap("Play", "<Speed>1</Speed>")
-            } else if s == "STOPPED" || s == "NO_MEDIA_PRESENT" {
-                self.restarts = self.restarts.filter { Date().timeIntervalSince($0) < 900 }
-                if self.restarts.count < 3 {
-                    self.onLog?("\(s) -> restart")
-                    self.restarts.append(Date())
+            guard let self, !self.ended, let url = self.streamURL else { return }
+            guard let s = self.state() else {
+                self.silent += 1
+                if self.silent >= 6 { self.end(.unreachable, "no answer") }
+                return
+            }
+            self.silent = 0
+            switch s {
+            case "PLAYING", "PAUSED_PLAYBACK":
+                self.played = true
+            case "STOPPED", "NO_MEDIA_PRESENT":
+                if self.played {
+                    self.end(.stoppedOnTV, s)
+                } else if self.restarts < 3 {
+                    self.restarts += 1
+                    self.onLog?("\(s) before playing -> play again")
                     _ = self.play(url, title: title)
+                } else {
+                    self.end(.stoppedOnTV, "\(s), did not start")
                 }
+            default:
+                break   // TRANSITIONING and the like: wait
             }
         }
         t.resume()
         timer = t
     }
 
+    private func end(_ why: End, _ detail: String) {
+        ended = true
+        timer?.cancel()
+        onLog?("TV ended the show: \(detail)")
+        onEnd?(why)
+    }
+
+    /// Stops watching, and stops the TV unless it already ended the show by itself (a TV in
+    /// standby is not to be woken by a command).
     func stop() {
         timer?.cancel()
         timer = nil
-        soap("Stop")
+        if !ended { soap("Stop") }
     }
 }
 

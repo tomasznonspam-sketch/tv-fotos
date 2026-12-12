@@ -1,5 +1,6 @@
 // TV Fotos: shows an endless slideshow of your photo folders on a TV or a display.
 import AppKit
+import CoreImage
 import SwiftUI
 
 struct Device: Identifiable, Hashable {
@@ -24,6 +25,54 @@ struct Device: Identifiable, Hashable {
     }
 }
 
+/// Keeps a show going while it is watched. Without it macOS slows down an app whose window
+/// is covered (App Nap), which makes a stream stutter, and a show on the Mac's own display
+/// ends when the display goes to sleep. A TV that stopped reading the stream no longer
+/// keeps the Mac awake.
+final class KeepAwake {
+    private var token: NSObjectProtocol?
+    private var timer: Timer?
+    private var options: ProcessInfo.ActivityOptions = []
+    private var lastValue = 0
+    private var lastChange = Date()
+
+    /// `progress` grows while the show is watched; nil if it always is (the Mac's display).
+    func start(display: Bool, progress: (() -> Int)?) {
+        stop()
+        options = display ? [.userInitiated, .idleDisplaySleepDisabled] : .userInitiated
+        hold()
+        guard let progress else { return }
+        lastValue = progress()
+        lastChange = Date()
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let value = progress()
+            if value != self.lastValue {
+                self.lastValue = value
+                self.lastChange = Date()
+                self.hold()
+            } else if Date().timeIntervalSince(self.lastChange) > 180 {
+                self.release()
+            }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        release()
+    }
+
+    private func hold() {
+        if token == nil { token = ProcessInfo.processInfo.beginActivity(options: options, reason: "TV Fotos show") }
+    }
+
+    private func release() {
+        if let t = token { ProcessInfo.processInfo.endActivity(t) }
+        token = nil
+    }
+}
+
 final class Model: ObservableObject {
     @Published var settings = Settings.load() { didSet { settingsChanged(from: oldValue) } }
     @Published var devices: [Device] = []
@@ -33,6 +82,9 @@ final class Model: ObservableObject {
     @Published var status = ""
     @Published var indexProgress = PhotoIndex.Progress()
     @Published var facets = PhotoFacets()
+    @Published var remoteFailed = false
+    @Published var liveCount = 0
+    private let remote = RemoteServer()
 
     private let index = PhotoIndex.shared
     private let facetQueue = DispatchQueue(label: "dk.fo-to.tvfotos.facets", qos: .userInitiated)
@@ -44,6 +96,7 @@ final class Model: ObservableObject {
     private var airPlay: AirPlayShow?
     private var cast: CastClient?
     private var chunkQueue: ChunkQueue?
+    private let keepAwake = KeepAwake()
 
     init() {
         status = L("status.stopped")
@@ -55,9 +108,25 @@ final class Model: ObservableObject {
             }
         }
         if settings.filter.enabled { readPhotoData() }
+        if let live = settings.liveFolder {
+            appLog("moving photos: folder \(live.path)")
+            DispatchQueue.global(qos: .utility).async {
+                LiveClips.shared.use(live)
+                let n = LiveClips.shared.count
+                DispatchQueue.main.async { [weak self] in self?.liveCount = n }
+            }
+        }
+        remote.state = { [weak self] in self?.remoteState() ?? [:] }
+        remote.act = { [weak self] action, args in self?.remoteAction(action, args) }
+        updateRemote()
         discover()
+        // A display that was plugged in, unplugged or woken: only the displays are looked
+        // at again, without searching the network.
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
-                                               object: nil, queue: .main) { [weak self] _ in self?.discover() }
+                                               object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.devices = self.devices.filter { $0.kind != .screen } + self.screenDevices()
+        }
     }
 
     private func settingsChanged(from old: Settings) {
@@ -69,6 +138,7 @@ final class Model: ObservableObject {
         before.hiddenTags = []
         if running, now != before { dirty = true }
 
+        if settings.remote != old.remote { updateRemote() }
         let filter = settings.filter
         if !filter.enabled {
             if old.filter.enabled { index.cancel() }
@@ -77,6 +147,83 @@ final class Model: ObservableObject {
         } else if filter != old.filter {
             refreshFacets()
         }
+    }
+
+    // MARK: control from the network
+
+    private func updateRemote() {
+        if settings.remote {
+            remoteFailed = !remote.start()
+            appLog(remoteFailed ? "remote: no port available" : "remote: listening on \(remote.port)")
+        } else {
+            remote.stop()
+            remoteFailed = false
+        }
+    }
+
+    var remoteAddresses: [String] { remote.addresses }
+
+    private func remoteState() -> [String: Any] {
+        [
+            "running": running, "dirty": dirty, "status": status, "searching": searching,
+            "canStart": selected != nil && !settings.folders.isEmpty,
+            "deviceID": selected?.id ?? "",
+            "devices": devices.map { ["id": $0.id, "name": $0.name, "detail": $0.detail] },
+            "transition": settings.transition.rawValue,
+            "secondsPerPhoto": settings.secondsPerPhoto, "fade": settings.fade,
+            "folders": settings.folders.map(\.path), "subfolders": settings.includeSubfolders,
+            "filter": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(settings.filter))) ?? [:],
+            "facets": [
+                "indexed": facets.indexed, "matching": facets.matching, "withoutDate": facets.withoutDate,
+                "firstDate": facets.firstDate ?? "", "lastDate": facets.lastDate ?? "",
+                "years": facets.years.map { [$0.year, $0.count] },
+                "tags": facets.tags.filter { !settings.hiddenTags.contains($0.key) }
+                    .map { ["key": $0.key, "name": $0.name, "count": $0.count] },
+                "labels": facets.labels.map { ["key": $0.key, "name": $0.name, "count": $0.count] },
+            ] as [String: Any],
+            "progress": ["running": indexProgress.running, "done": indexProgress.done, "total": indexProgress.total],
+        ]
+    }
+
+    private func remoteAction(_ action: String, _ args: [String: Any]) {
+        switch action {
+        case "start": if selected != nil && !settings.folders.isEmpty { start() }
+        case "stop": stop()
+        case "discover": if !searching { discover() }
+        case "folders":
+            if let p = args["add"] as? String, RemoteServer.allowed(p) {
+                let url = URL(fileURLWithPath: p).standardized
+                if !settings.folders.contains(where: { $0.path == url.path }) { settings.folders.append(FolderRef.from(url)) }
+            }
+            if let p = args["remove"] as? String { settings.folders.removeAll { $0.path == p } }
+            if let on = args["subfolders"] as? Bool { settings.includeSubfolders = on }
+        case "filter":
+            if let f = args["filter"], let d = try? JSONSerialization.data(withJSONObject: f),
+               let filter = try? JSONDecoder().decode(PhotoFilter.self, from: d) {
+                settings.filter = filter
+            }
+        case "reread": if settings.filter.enabled && !indexProgress.running { readPhotoData() }
+        case "settings":
+            if let id = args["deviceID"] as? String, devices.contains(where: { $0.id == id }) { settings.deviceID = id }
+            if let t = args["transition"] as? String, let style = TransitionStyle(rawValue: t) { setTransition(style) }
+            if let v = args["secondsPerPhoto"] as? Double {
+                settings.secondsPerPhoto = min(15, max(3, (v * 2).rounded() / 2))
+            }
+            if let v = args["fade"] as? Double {
+                let r = fadeRange
+                settings.fade = min(r.upperBound, max(r.lowerBound, (v * 10).rounded() / 10))
+            }
+        default: break
+        }
+    }
+
+    var fadeRange: ClosedRange<Double> { settings.transition == .lens ? 1...6 : 0.5...3 }
+
+    /// The lens needs a longer move to be seen; the crossfade slider ends at 3 s.
+    func setTransition(_ style: TransitionStyle) {
+        settings.transition = style
+        if style == .lens && settings.fade < 2 { settings.fade = 3 }
+        if style == .dissolve && settings.fade > 3 { settings.fade = 3 }
     }
 
     /// Looks for new and changed photos, and reads what the filters need from them.
@@ -102,14 +249,21 @@ final class Model: ObservableObject {
 
     var selected: Device? { devices.first { $0.id == settings.deviceID } ?? devices.first }
 
+    private func screenDevices() -> [Device] {
+        var seen: [String: Int] = [:]
+        return NSScreen.screens.enumerated().map { i, s in
+            // Two displays of the same model need different ids.
+            seen[s.localizedName, default: 0] += 1
+            let n = seen[s.localizedName]!
+            return Device(id: "screen:\(s.localizedName)" + (n > 1 ? "#\(n)" : ""), name: s.localizedName,
+                          detail: L("device.screen.detail", Int(s.frame.width * s.backingScaleFactor),
+                                    Int(s.frame.height * s.backingScaleFactor)),
+                          kind: .screen, screenIndex: i)
+        }
+    }
+
     func discover() {
         searching = true
-        let screens = NSScreen.screens.enumerated().map { i, s in
-            Device(id: "screen:\(s.localizedName)", name: s.localizedName,
-                   detail: L("device.screen.detail", Int(s.frame.width * s.backingScaleFactor),
-                             Int(s.frame.height * s.backingScaleFactor)),
-                   kind: .screen, screenIndex: i)
-        }
         DispatchQueue.global(qos: .userInitiated).async {
             var tvs: [Device] = [], airplay: [Device] = [], casts: [Device] = []
             let g = DispatchGroup()
@@ -129,9 +283,9 @@ final class Model: ObservableObject {
                 }
             }
             g.wait()
-            appLog("found: " + (tvs + airplay + casts + screens).map { "\($0.name) [\($0.kind)]" }.joined(separator: ", "))
             DispatchQueue.main.async {
-                self.devices = tvs + airplay + casts + screens
+                self.devices = tvs + airplay + casts + self.screenDevices()
+                appLog("found: " + self.devices.map { "\($0.name) [\($0.kind)]" }.joined(separator: ", "))
                 self.searching = false
                 if self.settings.deviceID == nil || !self.devices.contains(where: { $0.id == self.settings.deviceID }) {
                     if let first = self.devices.first, self.settings.deviceID == nil { self.settings.deviceID = first.id }
@@ -154,6 +308,26 @@ final class Model: ObservableObject {
         }
     }
 
+    /// Picks the folder with moving-photo clips; false if cancelled.
+    @discardableResult
+    func chooseLiveFolder() -> Bool {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L("live.choose.prompt")
+        panel.message = L("live.choose.message")
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        let ref = FolderRef.from(url)
+        settings.liveFolder = ref
+        DispatchQueue.global(qos: .userInitiated).async {
+            LiveClips.shared.use(ref)
+            let n = LiveClips.shared.count
+            DispatchQueue.main.async { [weak self] in self?.liveCount = n }
+        }
+        return true
+    }
+
     private var generation = 0
 
     func start() {
@@ -168,6 +342,11 @@ final class Model: ObservableObject {
         // New photos found now join the next start of a filtered show.
         if settings.filter.enabled && !indexProgress.running { readPhotoData() }
         DispatchQueue.global(qos: .userInitiated).async {
+            // Off the main thread: the first read of an external disk can wait for the
+            // user to allow access to it.
+            LiveClips.shared.use(settings.liveFolder)
+            let clips = LiveClips.shared.count
+            DispatchQueue.main.async { [weak self] in self?.liveCount = clips }
             let library = PhotoLibrary(settings: settings)
             library.scan()
             appLog("scan: \(library.folders.count) folders for \(device.name)")
@@ -188,6 +367,17 @@ final class Model: ObservableObject {
         }
     }
 
+    /// The stream ended by itself: the encoder did not start, or the photos can no longer
+    /// be read. The show is stopped, so the app does not claim to play to a waiting TV.
+    private func failed(_ producer: StreamProducer, _ message: String) {
+        DispatchQueue.main.async {
+            guard self.producer === producer else { return }
+            appLog("show ended: \(message)")
+            self.stop()
+            self.status = message
+        }
+    }
+
     private func groupStatus(_ device: Device, _ folder: String) {
         DispatchQueue.main.async {
             self.status = L("status.playing", device.name, (folder as NSString).lastPathComponent)
@@ -196,21 +386,23 @@ final class Model: ObservableObject {
 
     private func startScreen(_ device: Device, _ settings: Settings, _ library: PhotoLibrary) {
         let screens = NSScreen.screens
-        guard let i = device.screenIndex, i < screens.count else { return }
+        guard let i = device.screenIndex, i < screens.count else {
+            // The display went away between the search and the start.
+            running = false; status = L("status.stopped"); return
+        }
         let show = ScreenShow(screen: screens[i], settings: settings, library: library)
         show.onGroup = { [weak self] f in self?.groupStatus(device, f) }
         show.onEnd = { [weak self] in
             guard let self, self.screenShow === show else { return }
-            self.screenShow = nil
-            self.running = false
-            self.status = L("status.stopped")
+            self.stop()     // ended with Esc or a click, or the photos ran out
         }
         screenShow = show
+        keepAwake.start(display: true, progress: nil)
         show.start()
     }
 
     private func startDLNA(_ device: Device, _ settings: Settings, _ library: PhotoLibrary) {
-        guard let r = device.dlna else { return }
+        guard let r = device.dlna else { running = false; status = L("status.stopped"); return }
         let q = ChunkQueue()
         let srv = StreamServer(queue: q)
         srv.onLog = { appLog($0) }
@@ -220,17 +412,31 @@ final class Model: ObservableObject {
         let p = StreamProducer(settings: settings, library: library, queue: q,
                                format: .make(settings.quality, hls: false))
         p.onGroup = { [weak self] f in appLog("group: \(f)"); self?.groupStatus(device, f) }
-        p.onError = { [weak self] e in DispatchQueue.main.async { self?.status = e } }
+        p.onError = { [weak self, weak p] e in if let p { self?.failed(p, e) } }
         p.start()
         let c = DLNAController(renderer: r)
         c.onLog = { appLog($0) }
+        // Stop on the TV's remote, or the TV switched off: the show ends here too.
+        c.onEnd = { [weak self, weak c] why in
+            DispatchQueue.main.async {
+                guard let self, let c, self.controller === c else { return }
+                self.stop()
+                self.status = L(why == .unreachable ? "status.tvgone" : "status.tvstopped", r.name)
+            }
+        }
         chunkQueue = q; server = srv; producer = p; controller = c
+        keepAwake.start(display: false) { [weak q] in q?.readIndex ?? 0 }
         status = L("status.starting", device.name)
         DispatchQueue.global(qos: .userInitiated).async {
             // A few seconds of video ready before the TV starts reading.
             while q.writeIndex < 4 && self.producer === p { Thread.sleep(forTimeInterval: 0.3) }
-            guard self.producer === p, let ip = localAddress(toward: r.host),
-                  let url = URL(string: "http://\(ip):\(srv.port)/fotos.ts") else { return }
+            guard self.producer === p else { return }
+            guard let ip = localAddress(toward: r.host),
+                  let url = URL(string: "http://\(ip):\(srv.port)/fotos.ts") else {
+                appLog("no route to \(r.host)")
+                DispatchQueue.main.async { if self.producer === p { self.status = L("error.tvrefused", r.name) } }
+                return
+            }
             appLog("play \(url) on \(r.name)")
             let ok = c.play(url, title: L("app.name"))
             DispatchQueue.main.async {
@@ -250,9 +456,10 @@ final class Model: ObservableObject {
         let p = StreamProducer(settings: settings, library: library, queue: q,
                                format: .make(settings.quality, hls: true))
         p.onGroup = { [weak self] f in appLog("group: \(f)"); self?.groupStatus(device, f) }
-        p.onError = { [weak self] e in DispatchQueue.main.async { self?.status = e } }
+        p.onError = { [weak self, weak p] e in if let p { self?.failed(p, e) } }
         p.start()
         chunkQueue = q; server = srv; producer = p
+        keepAwake.start(display: false) { [weak q] in q?.readIndex ?? 0 }
         status = L("status.starting", device.name)
         // The receiver fetches the stream itself, so use this Mac's address on the home network.
         guard let ip = localAddress(toward: "8.8.8.8"),
@@ -298,6 +505,8 @@ final class Model: ObservableObject {
         DispatchQueue.global().async { c?.stop() }
         screenShow?.stop()
         producer = nil; server = nil; controller = nil; screenShow = nil; chunkQueue = nil
+        keepAwake.stop()
+        Preview.shared.clear()
         if running { status = L("status.stopped") }
         running = false
         dirty = false
@@ -383,14 +592,39 @@ struct ContentView: View {
 
             FilterSection()
 
+            Section(L("section.live")) {
+                Toggle(L("live.enabled"), isOn: Binding(
+                    get: { m.settings.liveFolder != nil },
+                    set: { on in if on { m.chooseLiveFolder() } else { m.settings.liveFolder = nil } }))
+                if let f = m.settings.liveFolder {
+                    HStack {
+                        Image(systemName: "film")
+                        Text(verbatim: f.path).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button(L("live.change")) { m.chooseLiveFolder() }.buttonStyle(.borderless)
+                    }
+                    Text(L("live.count", m.liveCount)).foregroundStyle(m.liveCount == 0 ? .orange : .secondary)
+                }
+                Text(L("live.note")).font(.caption).foregroundStyle(.secondary)
+            }
+
             Section(L("section.tempo")) {
+                Picker(L("style"), selection: $m.settings.transition) {
+                    Text(L("style.dissolve")).tag(TransitionStyle.dissolve)
+                    Text(L("style.lens")).tag(TransitionStyle.lens)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: m.settings.transition) { _, style in m.setTransition(style) }
+                if m.settings.transition == .lens {
+                    Text(L("style.lens.note")).font(.caption).foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading) {
                     Text(L("tempo.photo", m.settings.secondsPerPhoto))
                     Slider(value: $m.settings.secondsPerPhoto, in: 3...15, step: 0.5)
                 }
                 VStack(alignment: .leading) {
-                    Text(L("tempo.fade", m.settings.fade))
-                    Slider(value: $m.settings.fade, in: 0.5...3, step: 0.1)
+                    Text(L(m.settings.transition == .lens ? "tempo.move" : "tempo.fade", m.settings.fade))
+                    Slider(value: $m.settings.fade, in: m.fadeRange, step: 0.1)
                 }
             }
 
@@ -410,10 +644,43 @@ struct ContentView: View {
                 }
                 Button(L("button.forget")) { PhotoLibrary.forgetShown() }.buttonStyle(.link)
             }
+
+            Section(L("section.remote")) {
+                Toggle(L("remote.enabled"), isOn: $m.settings.remote)
+                if m.settings.remote {
+                    if m.remoteFailed {
+                        Text(L("remote.error", Int(RemoteServer.ports.last!))).foregroundStyle(.orange)
+                    } else {
+                        let addresses = m.remoteAddresses
+                        HStack(alignment: .top, spacing: 16) {
+                            if let first = addresses.first, let qr = qrCode(first) {
+                                Image(nsImage: qr).interpolation(.none).resizable().frame(width: 120, height: 120)
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(L("remote.open"))
+                                ForEach(addresses, id: \.self) { a in
+                                    Link(a, destination: URL(string: a)!).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                    Text(L("remote.note")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(minWidth: 580, minHeight: 700)
     }
+}
+
+/// A QR code for `text`, sharp when scaled with interpolation off.
+func qrCode(_ text: String) -> NSImage? {
+    guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+    f.setValue(Data(text.utf8), forKey: "inputMessage")
+    f.setValue("M", forKey: "inputCorrectionLevel")
+    guard let out = f.outputImage,
+          let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
 }
 
 struct FilterSection: View {

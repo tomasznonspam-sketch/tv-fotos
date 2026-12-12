@@ -37,6 +37,25 @@ Programmet læser disse data én gang og husker dem i filen `photo-index.json` v
 
 Det er endnu ikke muligt at filtrere efter steder og personer.
 
+## Levende billeder
+
+Billeder kan blive levende et øjeblik, som de levende billeder i en troldmandsavis: et billede kommer ind som sædvanligt, og før skiftet til det næste bevæger det sig, der kan bevæge sig (en varan kravler videre, blade svajer, vand krusner). Kun det, der bevæger sig, kommer fra klippet gennem en blød maske; resten forbliver det skarpe billede. Intet gentages i løkke.
+
+TV Fotos laver ikke klippene, men viser klip lavet på forhånd, så selve visningen forbliver let. Slå **Levende billeder** til, og vælg mappen med klippene. Den skal indeholde `index.json`:
+
+```json
+{"photos": {"/Users/me/Pictures/2019/varan.jpg": {
+  "clip": "varan.mov", "mask": "varan-maske.png", "fps": 24, "frames": 121,
+  "crop": [0.0, 0.0, 1.0, 1.0], "mtime": 1553500000}}}
+```
+
+- `clip`: en kort video (HEVC eller H.264), hvor billedet bliver levende, med stillestående kamera. Første billede skal svare til fotoet.
+- `mask`: et gråtonebillede, hvidt hvor noget bevæger sig, i klippets størrelse.
+- `crop`: den del af det oprettede foto, klippet viser, 0–1 fra øverste venstre hjørne (x, y, bredde, højde).
+- `mtime`: fotoets ændringstidspunkt; et foto, der er ændret siden, vises stille.
+
+Indekset læses igen under visningen, så klip tilføjet imens kommer med. Klippene kan laves med enhver billede-til-video-model; forfatteren laver dem på Mac'en med Wan 2.2 TI2V-5B, hvilket tager over en time pr. billede. Det virker med linse-overgangene overalt og med overtoning på et tv, AirPlay og Chromecast.
+
 ## Hvor billederne kan vises
 
 | Enhed | Sådan | Status |
@@ -88,14 +107,14 @@ Programmet havner i `~/Applications/TV Fotos.app` og erstatter en eventuel kopi,
 3. **Tegning:** Core Image tegner billederne i videoen: stillestående billeder, overgange og toning gennem sort.
 4. **Kodning:** Hardwarekoderen (VideoToolbox) laver billederne om til HEVC eller H.264 i en MPEG-TS-stream.
 5. **Levering:** En lille HTTP-server i programmet sender streamen til tv'et. DLNA får én sammenhængende stream, og AirPlay og Google Cast får live-HLS. En skærm på din Mac springer streamen over og tegner direkte.
-6. **Styring:** Tv'et findes på netværket (SSDP eller Bonjour) og får besked på at afspille streamen. Hvis et DLNA-tv stopper, starter programmet streamen igen.
+6. **Styring:** Tv'et findes på netværket (SSDP eller Bonjour) og får besked på at afspille streamen. Stop på tv'ets fjernbetjening, eller at tv'et slukkes, afslutter showet; pause og afspil på fjernbetjeningen virker som normalt.
 
 Dine billeder bliver på dit eget netværk. Programmet har ingen konti, ingen analyse og ingen onlinetjenester, og mens et show kører, kan streamen læses af enheder på dit lokale netværk.
 
 ## Godt at vide
 
 - **Hold programmet åbent:** Videoen laves løbende på din Mac, så showet slutter, hvis programmet lukkes.
-- **Hold din Mac vågen:** Programmet forhindrer endnu ikke dvale, så indstil din Mac til ikke at gå i dvale under et show.
+- **Din Mac holdes vågen:** Så længe showet bliver set, forhindrer programmet, at din Mac går i dvale (og også skærmen, når showet vises på Mac'ens egen skærm). Når tv'et i nogle minutter ikke læser streamen, kan din Mac gå i dvale igen.
 - **Netværksmapper:** En mappe på en NAS skal være tilgængelig, når showet starter. Programmet kan forbinde til en gemt mappe igen efter en genstart.
 - **Hukommelse:** Regn med omkring 0,8 GB RAM til et 4K-show.
 - **Forstærkere:** Med HDMI Control (CEC) kan et tv og en AV-forstærker skifte indgang for hinanden og afbryde showet. Det kan hjælpe at slå HDMI Control fra på forstærkeren.
