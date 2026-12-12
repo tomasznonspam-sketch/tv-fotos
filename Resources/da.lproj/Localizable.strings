@@ -110,3 +110,4 @@
 "live.choose.prompt" = "Vælg";
 "live.choose.message" = "Vælg mappen med klip til levende billeder (den indeholder index.json).";
 "live.note" = "Klippene laves af et separat værktøj (se README). Et billede kommer ind som sædvanligt, og før skiftet til det næste kommer det, der kan bevæge sig, til live; resten forbliver det skarpe billede. Virker med linse-overgangene og med overtoning på et tv.";
+"remote.forgotten" = "Glemt. De næste billeder vælges blandt alle.";

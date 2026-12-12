@@ -110,3 +110,4 @@
 "live.choose.prompt" = "Wybierz";
 "live.choose.message" = "Wybierz folder z klipami ruchomych zdjęć (z plikiem index.json).";
 "live.note" = "Klipy robi osobne narzędzie (opis w README). Zdjęcie wchodzi jak zwykle, a przed przejściem do następnego porusza się na nim to, co może się ruszać; reszta zostaje ostrym zdjęciem. Działa w pokazie z soczewką i w przenikaniu na telewizorze.";
+"remote.forgotten" = "Zapomniane. Kolejne zdjęcia będą losowane ze wszystkich.";

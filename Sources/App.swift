@@ -170,6 +170,8 @@ final class Model: ObservableObject {
             "deviceID": selected?.id ?? "",
             "devices": devices.map { ["id": $0.id, "name": $0.name, "detail": $0.detail] },
             "transition": settings.transition.rawValue,
+            "photoOrder": settings.photoOrder.rawValue, "folderOrder": settings.folderOrder.rawValue,
+            "perGroup": settings.perGroup,
             "secondsPerPhoto": settings.secondsPerPhoto, "fade": settings.fade,
             "folders": settings.folders.map(\.path), "subfolders": settings.includeSubfolders,
             "filter": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(settings.filter))) ?? [:],
@@ -202,10 +204,14 @@ final class Model: ObservableObject {
                let filter = try? JSONDecoder().decode(PhotoFilter.self, from: d) {
                 settings.filter = filter
             }
+        case "forget": PhotoLibrary.forgetShown()
         case "reread": if settings.filter.enabled && !indexProgress.running { readPhotoData() }
         case "settings":
             if let id = args["deviceID"] as? String, devices.contains(where: { $0.id == id }) { settings.deviceID = id }
             if let t = args["transition"] as? String, let style = TransitionStyle(rawValue: t) { setTransition(style) }
+            if let o = (args["photoOrder"] as? String).flatMap(Order.init(rawValue:)) { settings.photoOrder = o }
+            if let o = (args["folderOrder"] as? String).flatMap(Order.init(rawValue:)) { settings.folderOrder = o }
+            if let n = args["perGroup"] as? Int { settings.perGroup = min(200, max(0, n)) }
             if let v = args["secondsPerPhoto"] as? Double {
                 settings.secondsPerPhoto = min(15, max(3, (v * 2).rounded() / 2))
             }

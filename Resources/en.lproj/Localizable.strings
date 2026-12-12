@@ -110,3 +110,4 @@
 "live.choose.prompt" = "Choose";
 "live.choose.message" = "Choose the folder with the moving-photo clips (it holds index.json).";
 "live.note" = "The clips are made by a separate tool (see the README). A photo comes in as usual, and before the move to the next one, what can move in it comes alive; the rest stays the sharp photo. Works with the lens transitions, and with the crossfade on a TV.";
+"remote.forgotten" = "Forgotten. The next photos are chosen from all of them.";

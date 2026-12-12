@@ -335,7 +335,11 @@ final class RemoteServer {
                          ("tagsMode", "filter.tags.mode"), ("anyof", "filter.tags.anyof"), ("allof", "filter.tags.allof"),
                          ("tagsMore", "remote.tags.more"), ("rating", "filter.rating"), ("ratingAny", "filter.rating.any"),
                          ("labels", "filter.labels"), ("matching", "filter.matching"), ("nocriteria", "filter.nocriteria"),
-                         ("clear", "filter.clear"), ("reread", "filter.reread")] {
+                         ("clear", "filter.clear"), ("reread", "filter.reread"),
+                         ("hPhotos", "section.photos"), ("which", "photos.which"), ("random", "order.random"),
+                         ("sequential", "order.sequential"), ("alphabetical", "order.alphabetical"),
+                         ("folderOrder", "folders.order"), ("allPhotos", "photos.all"), ("perFolder", "photos.count"),
+                         ("forget", "button.forget"), ("forgotten", "remote.forgotten")] {
             t[k] = L(key)
         }
         return t
@@ -455,6 +459,18 @@ final class RemoteServer {
     </section>
 
     <section>
+      <h2 id="hPhotos"></h2>
+      <h3 id="hWhich"></h3>
+      <div class="seg"><button id="pRandom"></button><button id="pSeq"></button></div>
+      <h3 id="hFolderOrder"></h3>
+      <div class="seg"><button id="fRandom"></button><button id="fSeq"></button></div>
+      <label class="switch"><input type="checkbox" id="allPhotos"><span id="lAllPhotos"></span></label>
+      <label class="slider" id="lPerGroup" for="perGroup"></label>
+      <input type="range" id="perGroup" min="1" max="100" step="1">
+      <div class="actions"><button id="forget"></button> <span class="small" id="forgotten"></span></div>
+    </section>
+
+    <section>
       <h2 id="hTempo"></h2>
       <div class="seg"><button id="dissolve"></button><button id="lens"></button></div>
       <label class="slider" id="lPhoto" for="photo"></label>
@@ -484,7 +500,8 @@ final class RemoteServer {
     const toggled = (list, v) => list.includes(v) ? list.filter(x => x !== v) : list.concat([v]);
 
     for (const [id, key] of [['nopreview', 'nopreview'], ['offline', 'offline'], ['dirty', 'dirty'], ['halt', 'stop'],
-        ['hDevice', 'device'], ['search', 'search'], ['hTempo', 'tempo'], ['dissolve', 'dissolve'], ['lens', 'lens'],
+        ['hDevice', 'device'], ['search', 'search'], ['hTempo', 'tempo'], ['hPhotos', 'hPhotos'], ['hWhich', 'which'], ['pRandom', 'random'], ['pSeq', 'sequential'],
+        ['hFolderOrder', 'folderOrder'], ['fRandom', 'random'], ['fSeq', 'alphabetical'], ['lAllPhotos', 'allPhotos'], ['forget', 'forget'], ['dissolve', 'dissolve'], ['lens', 'lens'],
         ['hFolders', 'folders'], ['lSubfolders', 'subfolders'], ['addFolder', 'add'], ['browseUp', 'browseUp'],
         ['browseAdd', 'browseAdd'], ['browseCancel', 'browseCancel'], ['hFilters', 'filters'], ['lFilterOn', 'filterOn']]) {
       $(id).textContent = T[key];
@@ -516,6 +533,7 @@ final class RemoteServer {
       renderFolders();
       renderFilters();
       renderTempo();
+      renderPhotos();
       if (!st.running) { $('preview').hidden = true; $('nopreview').hidden = false; }
     }
 
@@ -712,6 +730,24 @@ final class RemoteServer {
         labels();
       }
     }
+    function renderPhotos() {
+      $('pRandom').className = st.photoOrder === 'random' ? 'on' : '';
+      $('pSeq').className = st.photoOrder === 'random' ? '' : 'on';
+      $('fRandom').className = st.folderOrder === 'random' ? 'on' : '';
+      $('fSeq').className = st.folderOrder === 'random' ? '' : 'on';
+      const all = st.perGroup <= 0;
+      $('allPhotos').checked = all;
+      $('perGroup').hidden = all; $('lPerGroup').hidden = all;
+      if (!dragging) { $('perGroup').value = all ? 15 : st.perGroup; $('lPerGroup').textContent = fmt(T.perFolder, $('perGroup').value); }
+    }
+    $('pRandom').onclick = () => call('/settings', { photoOrder: 'random' });
+    $('pSeq').onclick = () => call('/settings', { photoOrder: 'sequential' });
+    $('fRandom').onclick = () => call('/settings', { folderOrder: 'random' });
+    $('fSeq').onclick = () => call('/settings', { folderOrder: 'sequential' });
+    $('allPhotos').onchange = () => call('/settings', { perGroup: $('allPhotos').checked ? 0 : 15 });
+    $('perGroup').addEventListener('input', () => { dragging = true; $('lPerGroup').textContent = fmt(T.perFolder, $('perGroup').value); });
+    $('perGroup').addEventListener('change', () => { dragging = false; call('/settings', { perGroup: Number($('perGroup').value) }); });
+    $('forget').onclick = async () => { await call('/forget', {}); $('forgotten').textContent = T.forgotten; setTimeout(() => { $('forgotten').textContent = ''; }, 4000); };
     function labels() {
       $('lPhoto').textContent = fmt(T.photo, $('photo').value);
       $('lFade').textContent = fmt(st && st.transition === 'lens' ? T.move : T.fade, $('fade').value);
